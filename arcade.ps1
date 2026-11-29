@@ -1,7 +1,7 @@
 
 # ============================================================
-# PowerShell Arcade v0.1
-# WinForms Edition - Fixed Keyboard Input
+# POWERSHELL ARCADE v0.1
+# Windows Forms Edition
 # Windows PowerShell 5.1+
 # ============================================================
 
@@ -11,16 +11,21 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # ------------------------------------------------------------
-# Custom form: capture arrow keys, space and R
+# Custom form: disable UI keyboard navigation
 # ------------------------------------------------------------
 
 if (-not ("ArcadeFormV01" -as [type])) {
-    $source = @'
+    Add-Type -ReferencedAssemblies @(
+        [System.Windows.Forms.Form].Assembly.Location,
+        [System.Drawing.Point].Assembly.Location
+    ) -TypeDefinition @'
 using System;
 using System.Windows.Forms;
 
 public class ArcadeFormV01 : Form
 {
+    public Action<Keys> GameKeyHandler;
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         Keys key = keyData & Keys.KeyCode;
@@ -32,63 +37,98 @@ public class ArcadeFormV01 : Form
             key == Keys.Space ||
             key == Keys.R)
         {
-            this.OnKeyDown(new KeyEventArgs(keyData));
+            if (GameKeyHandler != null)
+                GameKeyHandler(key);
+
             return true;
         }
 
+        // Do not allow Tab/arrow navigation in the UI.
+        if (key == Keys.Tab)
+            return true;
+
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        Keys key = keyData & Keys.KeyCode;
+
+        if (key == Keys.Tab ||
+            key == Keys.Left ||
+            key == Keys.Right ||
+            key == Keys.Up ||
+            key == Keys.Down)
+            return true;
+
+        return base.ProcessDialogKey(keyData);
     }
 }
 '@
-
-    Add-Type -TypeDefinition $source -ReferencedAssemblies @(
-        [System.Windows.Forms.Form].Assembly.Location,
-        [System.Drawing.Point].Assembly.Location
-    )
 }
 
+$script:BG = [Drawing.Color]::FromArgb(16,24,40)
+$script:GAMEBG = [Drawing.Color]::FromArgb(9,14,25)
+$script:BLUE = [Drawing.Color]::FromArgb(35,50,75)
+
 # ------------------------------------------------------------
-# COLORS
+# COMMON BUTTON
 # ------------------------------------------------------------
 
-$script:ArcadeBackground = [System.Drawing.Color]::FromArgb(16,24,40)
-$script:GameBackground = [System.Drawing.Color]::FromArgb(9,14,25)
-$script:ArcadeBlue = [System.Drawing.Color]::FromArgb(35,50,75)
-$script:ArcadeCyan = [System.Drawing.Color]::Cyan
+function New-ArcadeButton {
+    param(
+        [string]$Text,
+        [int]$X,
+        [int]$Y,
+        [int]$Width,
+        [int]$Height
+    )
+
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $Text
+    $b.Location = [Drawing.Point]::new($X,$Y)
+    $b.Size = [Drawing.Size]::new($Width,$Height)
+    $b.Font = [Drawing.Font]::new("Segoe UI",12)
+    $b.BackColor = $script:BLUE
+    $b.ForeColor = [Drawing.Color]::White
+    $b.FlatStyle = "Flat"
+    $b.TabStop = $false
+
+    return $b
+}
 
 # ------------------------------------------------------------
 # GAME WINDOW
 # ------------------------------------------------------------
 
 function Show-ArcadeGame {
-
     param([string]$Game)
 
     $form = New-Object ArcadeFormV01
     $form.Text = "PowerShell Arcade - $Game"
-    $form.Size = [System.Drawing.Size]::new(640,520)
+    $form.Size = [Drawing.Size]::new(640,520)
     $form.StartPosition = "CenterScreen"
-    $form.BackColor = $script:ArcadeBackground
-    $form.ForeColor = [System.Drawing.Color]::White
+    $form.BackColor = $script:BG
+    $form.ForeColor = [Drawing.Color]::White
     $form.FormBorderStyle = "FixedSingle"
     $form.MaximizeBox = $false
     $form.KeyPreview = $true
 
-    $panel = New-Object System.Windows.Forms.Panel
-    $panel.Location = [System.Drawing.Point]::new(10,10)
-    $panel.Size = [System.Drawing.Size]::new(600,420)
-    $panel.BackColor = $script:GameBackground
+    $panel = New-Object Windows.Forms.Panel
+    $panel.Location = [Drawing.Point]::new(10,10)
+    $panel.Size = [Drawing.Size]::new(600,420)
+    $panel.BackColor = $script:GAMEBG
+    $panel.TabStop = $false
     $form.Controls.Add($panel)
 
-    $status = New-Object System.Windows.Forms.Label
-    $status.Location = [System.Drawing.Point]::new(10,435)
-    $status.Size = [System.Drawing.Size]::new(600,25)
-    $status.ForeColor = $script:ArcadeCyan
+    $status = New-Object Windows.Forms.Label
+    $status.Location = [Drawing.Point]::new(10,435)
+    $status.Size = [Drawing.Size]::new(600,25)
+    $status.ForeColor = [Drawing.Color]::Cyan
     $status.TextAlign = "MiddleCenter"
-    $status.Font = [System.Drawing.Font]::new("Segoe UI",10)
     $form.Controls.Add($status)
 
-    $timer = New-Object System.Windows.Forms.Timer
+    $timer = New-Object Windows.Forms.Timer
     $state = @{
         Over = $false
         Restart = $false
@@ -102,46 +142,45 @@ function Show-ArcadeGame {
 
         $timer.Interval = 120
 
-        $state.Body = [System.Collections.ArrayList]::new()
-        [void]$state.Body.Add([System.Drawing.Point]::new(10,10))
-        [void]$state.Body.Add([System.Drawing.Point]::new(9,10))
-        [void]$state.Body.Add([System.Drawing.Point]::new(8,10))
+        $state.Body = [Collections.ArrayList]::new()
+        [void]$state.Body.Add([Drawing.Point]::new(10,10))
+        [void]$state.Body.Add([Drawing.Point]::new(9,10))
+        [void]$state.Body.Add([Drawing.Point]::new(8,10))
 
         $state.Direction = "Right"
-        $state.Food = [System.Drawing.Point]::new(18,10)
+        $state.Food = [Drawing.Point]::new(18,10)
         $state.Score = 0
 
         $panel.Add_Paint({
-            param($sender,$e)
+            param($s,$e)
 
             $g = $e.Graphics
-            $g.Clear($script:GameBackground)
+            $g.Clear($script:GAMEBG)
 
             foreach ($p in $state.Body) {
                 $g.FillRectangle(
-                    [System.Drawing.Brushes]::LimeGreen,
-                    $p.X * 20,$p.Y * 20,18,18
+                    [Drawing.Brushes]::LimeGreen,
+                    $p.X*20,$p.Y*20,18,18
                 )
             }
 
             $g.FillEllipse(
-                [System.Drawing.Brushes]::Red,
-                $state.Food.X * 20,$state.Food.Y * 20,18,18
+                [Drawing.Brushes]::Red,
+                $state.Food.X*20,$state.Food.Y*20,18,18
             )
 
             $g.DrawString(
                 "Score: $($state.Score)",
-                [System.Drawing.SystemFonts]::DefaultFont,
-                [System.Drawing.Brushes]::White,5,5
+                [Drawing.SystemFonts]::DefaultFont,
+                [Drawing.Brushes]::White,5,5
             )
 
             if ($state.Over) {
-                $font = [System.Drawing.Font]::new("Arial",17)
                 $g.DrawString(
                     "GAME OVER - Press R",
-                    $font,[System.Drawing.Brushes]::Yellow,160,190
+                    [Drawing.Font]::new("Arial",17),
+                    [Drawing.Brushes]::Yellow,160,190
                 )
-                $font.Dispose()
             }
         })
 
@@ -154,13 +193,13 @@ function Show-ArcadeGame {
             $y = $head.Y
 
             switch ($state.Direction) {
-                "Up"    { $y-- }
-                "Down"  { $y++ }
-                "Left"  { $x-- }
-                "Right" { $x++ }
+                "Up" {$y--}
+                "Down" {$y++}
+                "Left" {$x--}
+                "Right" {$x++}
             }
 
-            $next = [System.Drawing.Point]::new($x,$y)
+            $next = [Drawing.Point]::new($x,$y)
 
             if ($x -lt 0 -or $x -ge 30 -or
                 $y -lt 0 -or $y -ge 21) {
@@ -170,13 +209,15 @@ function Show-ArcadeGame {
                 return
             }
 
-            $eating = ($next.X -eq $state.Food.X -and
-                       $next.Y -eq $state.Food.Y)
+            $eating = (
+                $next.X -eq $state.Food.X -and
+                $next.Y -eq $state.Food.Y
+            )
 
-            $checkCount = $state.Body.Count
-            if (-not $eating) { $checkCount-- }
+            $limit = $state.Body.Count
+            if (-not $eating) {$limit--}
 
-            for ($i=0; $i -lt $checkCount; $i++) {
+            for ($i=0; $i -lt $limit; $i++) {
                 if ($state.Body[$i] -eq $next) {
                     $state.Over = $true
                     $timer.Stop()
@@ -188,13 +229,13 @@ function Show-ArcadeGame {
             [void]$state.Body.Insert(0,$next)
 
             if ($eating) {
-
                 $state.Score += 10
 
                 do {
-                    $fx = Get-Random -Minimum 0 -Maximum 30
-                    $fy = Get-Random -Minimum 0 -Maximum 21
-                    $food = [System.Drawing.Point]::new($fx,$fy)
+                    $food = [Drawing.Point]::new(
+                        (Get-Random -Minimum 0 -Maximum 30),
+                        (Get-Random -Minimum 0 -Maximum 21)
+                    )
                 } while ($state.Body.Contains($food))
 
                 $state.Food = $food
@@ -207,18 +248,18 @@ function Show-ArcadeGame {
             $panel.Invalidate()
         })
 
-        $form.Add_KeyDown({
-            param($sender,$e)
+        $form.GameKeyHandler = {
+            param($key)
 
             if ($state.Over) {
-                if ($e.KeyCode -eq "R") {
+                if ($key -eq "R") {
                     $state.Restart = $true
                     $form.Close()
                 }
                 return
             }
 
-            switch ($e.KeyCode) {
+            switch ($key) {
                 "Up" {
                     if ($state.Direction -ne "Down") {
                         $state.Direction = "Up"
@@ -240,7 +281,7 @@ function Show-ArcadeGame {
                     }
                 }
             }
-        })
+        }
     }
 
     # ========================================================
@@ -252,59 +293,58 @@ function Show-ArcadeGame {
         $timer.Interval = 30
 
         $state.PlayerX = 300
-        $state.Bullets = [System.Collections.ArrayList]::new()
-        $state.Enemies = [System.Collections.ArrayList]::new()
+        $state.Bullets = [Collections.ArrayList]::new()
+        $state.Enemies = [Collections.ArrayList]::new()
         $state.Score = 0
         $state.Tick = 0
         $state.Cooldown = 0
 
         $panel.Add_Paint({
-            param($sender,$e)
+            param($s,$e)
 
             $g = $e.Graphics
-            $g.Clear([System.Drawing.Color]::FromArgb(5,8,22))
+            $g.Clear([Drawing.Color]::FromArgb(5,8,22))
 
-            $points = [System.Drawing.Point[]]@(
-                [System.Drawing.Point]::new($state.PlayerX,365),
-                [System.Drawing.Point]::new($state.PlayerX-18,400),
-                [System.Drawing.Point]::new($state.PlayerX+18,400)
+            $points = [Drawing.Point[]]@(
+                [Drawing.Point]::new($state.PlayerX,365),
+                [Drawing.Point]::new($state.PlayerX-18,400),
+                [Drawing.Point]::new($state.PlayerX+18,400)
             )
 
-            $g.FillPolygon([System.Drawing.Brushes]::Cyan,$points)
+            $g.FillPolygon([Drawing.Brushes]::Cyan,$points)
 
             foreach ($b in $state.Bullets) {
                 $g.FillRectangle(
-                    [System.Drawing.Brushes]::Yellow,
+                    [Drawing.Brushes]::Yellow,
                     $b.X,$b.Y,5,12
                 )
             }
 
             foreach ($enemy in $state.Enemies) {
                 $g.FillEllipse(
-                    [System.Drawing.Brushes]::Red,
+                    [Drawing.Brushes]::Red,
                     $enemy.X-12,$enemy.Y-12,24,24
                 )
             }
 
             $g.DrawString(
                 "Score: $($state.Score)",
-                [System.Drawing.SystemFonts]::DefaultFont,
-                [System.Drawing.Brushes]::White,5,5
+                [Drawing.SystemFonts]::DefaultFont,
+                [Drawing.Brushes]::White,5,5
             )
 
             if ($state.Over) {
-                $font = [System.Drawing.Font]::new("Arial",17)
                 $g.DrawString(
                     "GAME OVER - Press R",
-                    $font,[System.Drawing.Brushes]::Yellow,160,190
+                    [Drawing.Font]::new("Arial",17),
+                    [Drawing.Brushes]::Yellow,160,190
                 )
-                $font.Dispose()
             }
         })
 
         $timer.Add_Tick({
 
-            if ($state.Over) { return }
+            if ($state.Over) {return}
 
             $state.Tick++
             $state.Cooldown--
@@ -361,18 +401,18 @@ function Show-ArcadeGame {
             $panel.Invalidate()
         })
 
-        $form.Add_KeyDown({
-            param($sender,$e)
+        $form.GameKeyHandler = {
+            param($key)
 
             if ($state.Over) {
-                if ($e.KeyCode -eq "R") {
+                if ($key -eq "R") {
                     $state.Restart = $true
                     $form.Close()
                 }
                 return
             }
 
-            switch ($e.KeyCode) {
+            switch ($key) {
                 "Left" {
                     $state.PlayerX = [Math]::Max(20,$state.PlayerX-15)
                 }
@@ -389,7 +429,7 @@ function Show-ArcadeGame {
                     }
                 }
             }
-        })
+        }
     }
 
     # ========================================================
@@ -407,8 +447,7 @@ function Show-ArcadeGame {
         $state.PaddleX = 250
         $state.Score = 0
         $state.Lives = 3
-
-        $state.Bricks = [System.Collections.ArrayList]::new()
+        $state.Bricks = [Collections.ArrayList]::new()
 
         for ($row=0; $row -lt 5; $row++) {
             for ($col=0; $col -lt 10; $col++) {
@@ -422,52 +461,49 @@ function Show-ArcadeGame {
         }
 
         $panel.Add_Paint({
-            param($sender,$e)
+            param($s,$e)
 
             $g = $e.Graphics
-            $g.Clear($script:GameBackground)
+            $g.Clear($script:GAMEBG)
 
             foreach ($brick in $state.Bricks) {
                 $g.FillRectangle(
-                    [System.Drawing.Brushes]::DeepSkyBlue,
+                    [Drawing.Brushes]::DeepSkyBlue,
                     $brick.X,$brick.Y,$brick.W,$brick.H
                 )
             }
 
             $g.FillRectangle(
-                [System.Drawing.Brushes]::White,
+                [Drawing.Brushes]::White,
                 $state.PaddleX,390,100,12
             )
 
             $g.FillEllipse(
-                [System.Drawing.Brushes]::Yellow,
+                [Drawing.Brushes]::Yellow,
                 $state.BallX-7,$state.BallY-7,14,14
             )
 
             $g.DrawString(
-                "Score: $($state.Score)  Lives: $($state.Lives)",
-                [System.Drawing.SystemFonts]::DefaultFont,
-                [System.Drawing.Brushes]::White,5,5
+                "Score: $($state.Score) Lives: $($state.Lives)",
+                [Drawing.SystemFonts]::DefaultFont,
+                [Drawing.Brushes]::White,5,5
             )
 
             if ($state.Over) {
                 $message = "GAME OVER"
-                if ($state.Bricks.Count -eq 0) {
-                    $message = "YOU WIN!"
-                }
+                if ($state.Bricks.Count -eq 0) {$message = "YOU WIN!"}
 
-                $font = [System.Drawing.Font]::new("Arial",17)
                 $g.DrawString(
                     "$message - Press R",
-                    $font,[System.Drawing.Brushes]::Yellow,155,190
+                    [Drawing.Font]::new("Arial",17),
+                    [Drawing.Brushes]::Yellow,155,190
                 )
-                $font.Dispose()
             }
         })
 
         $timer.Add_Tick({
 
-            if ($state.Over) { return }
+            if ($state.Over) {return}
 
             $state.BallX += $state.DX
             $state.BallY += $state.DY
@@ -487,12 +523,12 @@ function Show-ArcadeGame {
                 $state.BallX -le ($state.PaddleX+100)) {
 
                 $state.DY = -[Math]::Abs($state.DY)
-
                 $offset = ($state.BallX-($state.PaddleX+50))/50
                 $state.DX = [Math]::Max(-6,[Math]::Min(6,$offset*5))
             }
 
             if ($state.BallY -gt 420) {
+
                 $state.Lives--
 
                 if ($state.Lives -le 0) {
@@ -532,18 +568,18 @@ function Show-ArcadeGame {
             $panel.Invalidate()
         })
 
-        $form.Add_KeyDown({
-            param($sender,$e)
+        $form.GameKeyHandler = {
+            param($key)
 
             if ($state.Over) {
-                if ($e.KeyCode -eq "R") {
+                if ($key -eq "R") {
                     $state.Restart = $true
                     $form.Close()
                 }
                 return
             }
 
-            switch ($e.KeyCode) {
+            switch ($key) {
                 "Left" {
                     $state.PaddleX = [Math]::Max(0,$state.PaddleX-25)
                 }
@@ -551,17 +587,16 @@ function Show-ArcadeGame {
                     $state.PaddleX = [Math]::Min(500,$state.PaddleX+25)
                 }
             }
-        })
+        }
     }
 
     # ========================================================
-    # TIC-TAC-TOE
+    # TIC TAC TOE
     # ========================================================
 
     elseif ($Game -eq "Tic-Tac-Toe") {
 
         $panel.Visible = $false
-        $panel.Enabled = $false
 
         $state.Board = @("","","","","","","","","")
         $state.Turn = "X"
@@ -573,17 +608,17 @@ function Show-ArcadeGame {
 
         for ($i=0; $i -lt 9; $i++) {
 
-            $button = New-Object System.Windows.Forms.Button
-            $button.Size = [System.Drawing.Size]::new(115,105)
-            $button.Location = [System.Drawing.Point]::new(
+            $button = New-Object Windows.Forms.Button
+            $button.Size = [Drawing.Size]::new(115,105)
+            $button.Location = [Drawing.Point]::new(
                 (85+(($i%3)*120)),
                 (20+([Math]::Floor($i/3)*110))
             )
-
-            $button.Font = [System.Drawing.Font]::new("Arial",30)
-            $button.BackColor = $script:ArcadeBlue
-            $button.ForeColor = [System.Drawing.Color]::White
+            $button.Font = [Drawing.Font]::new("Arial",30)
+            $button.BackColor = $script:BLUE
+            $button.ForeColor = [Drawing.Color]::White
             $button.FlatStyle = "Flat"
+            $button.TabStop = $false
             $button.Tag = $i
 
             $form.Controls.Add($button)
@@ -609,7 +644,6 @@ function Show-ArcadeGame {
                 )
 
                 foreach ($line in $wins) {
-
                     if ($state.Board[$line[0]] -ne "" -and
                         $state.Board[$line[0]] -eq $state.Board[$line[1]] -and
                         $state.Board[$line[1]] -eq $state.Board[$line[2]]) {
@@ -620,7 +654,7 @@ function Show-ArcadeGame {
                     }
                 }
 
-                if (@($state.Board | Where-Object { $_ -eq "" }).Count -eq 0) {
+                if (@($state.Board | Where-Object {$_ -eq ""}).Count -eq 0) {
                     $state.Finished = $true
                     $status.Text = "DRAW!"
                     return
@@ -637,8 +671,7 @@ function Show-ArcadeGame {
             })
         }
 
-        # Tic-Tac-Toe restart
-        $restartTic = {
+        $state.ResetTic = {
             $state.Board = @("","","","","","","","","")
             $state.Turn = "X"
             $state.Finished = $false
@@ -649,24 +682,19 @@ function Show-ArcadeGame {
 
             $status.Text = "Player X's turn"
         }
-
-        $form.Tag = $restartTic
     }
 
-    # ========================================================
-    # RESTART / BACK BUTTONS
-    # ========================================================
+    # --------------------------------------------------------
+    # RESTART BUTTON
+    # --------------------------------------------------------
 
-    $restartButton = New-Object System.Windows.Forms.Button
-    $restartButton.Text = "Restart"
-    $restartButton.Location = [System.Drawing.Point]::new(10,465)
-    $restartButton.Size = [System.Drawing.Size]::new(100,28)
+    $restartButton = New-ArcadeButton "Restart" 10 465 100 28
     $form.Controls.Add($restartButton)
 
     $restartButton.Add_Click({
 
         if ($Game -eq "Tic-Tac-Toe") {
-            & $form.Tag
+            & $state.ResetTic
         }
         else {
             $state.Restart = $true
@@ -675,10 +703,11 @@ function Show-ArcadeGame {
         }
     })
 
-    $backButton = New-Object System.Windows.Forms.Button
-    $backButton.Text = "Back to Arcade"
-    $backButton.Location = [System.Drawing.Point]::new(480,465)
-    $backButton.Size = [System.Drawing.Size]::new(130,28)
+    # --------------------------------------------------------
+    # BACK BUTTON
+    # --------------------------------------------------------
+
+    $backButton = New-ArcadeButton "Back to Arcade" 480 465 130 28
     $form.Controls.Add($backButton)
 
     $backButton.Add_Click({
@@ -686,9 +715,9 @@ function Show-ArcadeGame {
         $form.Close()
     })
 
-    $form.Add_FormClosing({
-        $timer.Stop()
-    })
+    # --------------------------------------------------------
+    # START
+    # --------------------------------------------------------
 
     if ($Game -ne "Tic-Tac-Toe") {
         $timer.Start()
@@ -696,7 +725,6 @@ function Show-ArcadeGame {
 
     $form.Add_Shown({
         $form.Activate()
-        $form.Focus()
     })
 
     [void]$form.ShowDialog()
@@ -711,35 +739,36 @@ function Show-ArcadeGame {
 }
 
 # ============================================================
-# MAIN ARCADE LAUNCHER
+# MAIN LAUNCHER
 # ============================================================
 
 $main = New-Object ArcadeFormV01
 $main.Text = "PowerShell Arcade v0.1"
-$main.Size = [System.Drawing.Size]::new(600,480)
+$main.Size = [Drawing.Size]::new(600,480)
 $main.StartPosition = "CenterScreen"
-$main.BackColor = $script:ArcadeBackground
-$main.ForeColor = [System.Drawing.Color]::White
+$main.BackColor = $script:BG
+$main.ForeColor = [Drawing.Color]::White
 $main.FormBorderStyle = "FixedSingle"
 $main.MaximizeBox = $false
+$main.KeyPreview = $true
 
-$title = New-Object System.Windows.Forms.Label
+$title = New-Object Windows.Forms.Label
 $title.Text = "POWERSHELL ARCADE"
-$title.Location = [System.Drawing.Point]::new(20,25)
-$title.Size = [System.Drawing.Size]::new(545,55)
+$title.Location = [Drawing.Point]::new(20,25)
+$title.Size = [Drawing.Size]::new(545,55)
 $title.TextAlign = "MiddleCenter"
-$title.Font = [System.Drawing.Font]::new(
-    "Segoe UI",25,[System.Drawing.FontStyle]::Bold
+$title.Font = [Drawing.Font]::new(
+    "Segoe UI",25,[Drawing.FontStyle]::Bold
 )
-$title.ForeColor = $script:ArcadeCyan
+$title.ForeColor = [Drawing.Color]::Cyan
 $main.Controls.Add($title)
 
-$subtitle = New-Object System.Windows.Forms.Label
+$subtitle = New-Object Windows.Forms.Label
 $subtitle.Text = "INSERT COIN  |  SELECT GAME"
-$subtitle.Location = [System.Drawing.Point]::new(20,85)
-$subtitle.Size = [System.Drawing.Size]::new(545,30)
+$subtitle.Location = [Drawing.Point]::new(20,85)
+$subtitle.Size = [Drawing.Size]::new(545,30)
 $subtitle.TextAlign = "MiddleCenter"
-$subtitle.ForeColor = [System.Drawing.Color]::LightGray
+$subtitle.ForeColor = [Drawing.Color]::LightGray
 $main.Controls.Add($subtitle)
 
 $gameNames = @(
@@ -756,18 +785,15 @@ $positions = @(
     @(315,245)
 )
 
-for ($i=0; $i -lt $gameNames.Count; $i++) {
+for ($i=0; $i -lt 4; $i++) {
 
-    $button = New-Object System.Windows.Forms.Button
-    $button.Text = $gameNames[$i]
-    $button.Location = [System.Drawing.Point]::new(
-        $positions[$i][0],$positions[$i][1]
-    )
-    $button.Size = [System.Drawing.Size]::new(200,65)
-    $button.Font = [System.Drawing.Font]::new("Segoe UI",13)
-    $button.BackColor = $script:ArcadeBlue
-    $button.ForeColor = [System.Drawing.Color]::White
-    $button.FlatStyle = "Flat"
+    $button = New-ArcadeButton `
+        $gameNames[$i] `
+        $positions[$i][0] `
+        $positions[$i][1] `
+        200 65
+
+    $button.Font = [Drawing.Font]::new("Segoe UI",13)
     $button.Tag = $gameNames[$i]
 
     $button.Add_Click({
@@ -778,21 +804,16 @@ for ($i=0; $i -lt $gameNames.Count; $i++) {
     $main.Controls.Add($button)
 }
 
-$footer = New-Object System.Windows.Forms.Label
+$footer = New-Object Windows.Forms.Label
 $footer.Text = "POWERED BY WINDOWS POWERSHELL"
-$footer.Location = [System.Drawing.Point]::new(20,350)
-$footer.Size = [System.Drawing.Size]::new(545,30)
+$footer.Location = [Drawing.Point]::new(20,350)
+$footer.Size = [Drawing.Size]::new(545,30)
 $footer.TextAlign = "MiddleCenter"
-$footer.ForeColor = [System.Drawing.Color]::Gray
+$footer.ForeColor = [Drawing.Color]::Gray
 $main.Controls.Add($footer)
 
-$exitButton = New-Object System.Windows.Forms.Button
-$exitButton.Text = "EXIT"
-$exitButton.Location = [System.Drawing.Point]::new(225,390)
-$exitButton.Size = [System.Drawing.Size]::new(120,35)
-$exitButton.BackColor = [System.Drawing.Color]::FromArgb(130,35,45)
-$exitButton.ForeColor = [System.Drawing.Color]::White
-$exitButton.FlatStyle = "Flat"
+$exitButton = New-ArcadeButton "EXIT" 225 390 120 35
+$exitButton.BackColor = [Drawing.Color]::FromArgb(130,35,45)
 
 $exitButton.Add_Click({
     $main.Close()
